@@ -35,7 +35,7 @@ const EmberAfDeviceType gHumiditySensorDeviceTypes[] = { { DEVICE_TYPE_HUMIDITY_
 
 // Humidity sensor cluster attributes
 DECLARE_DYNAMIC_ATTRIBUTE_LIST_BEGIN(humiditySensorAttrs)
-DECLARE_DYNAMIC_ATTRIBUTE(RelativeHumidityMeasurement::Attributes::MeasuredValue::Id, INT16U, 2, 0),        /* Measured Value */
+DECLARE_DYNAMIC_ATTRIBUTE(RelativeHumidityMeasurement::Attributes::MeasuredValue::Id, INT16U, 2, ATTRIBUTE_MASK_NULLABLE), /* Measured Value */
 DECLARE_DYNAMIC_ATTRIBUTE(RelativeHumidityMeasurement::Attributes::MinMeasuredValue::Id, INT16U, 2, 0),     /* Min Measured Value */
 DECLARE_DYNAMIC_ATTRIBUTE(RelativeHumidityMeasurement::Attributes::MaxMeasuredValue::Id, INT16U, 2, 0),     /* Max Measured Value */
 DECLARE_DYNAMIC_ATTRIBUTE(RelativeHumidityMeasurement::Attributes::FeatureMap::Id, BITMAP32, 4, 0),         /* FeatureMap */
@@ -80,7 +80,7 @@ bool MatterHumidity::begin()
   }
 
   // Create new device
-  DeviceHumiditySensor* sensor = new (std::nothrow)DeviceHumiditySensor("Humidity sensor", 0, 10000, 0);
+  DeviceHumiditySensor* sensor = new (std::nothrow)DeviceHumiditySensor("Humidity sensor", 0, 10000, UINT16_MAX);
   if (sensor == nullptr) {
     return false;
   }

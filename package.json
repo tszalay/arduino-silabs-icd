@@ -1,0 +1,10 @@
+{
+  "name": "framework-arduino-silabs",
+  "version": "5.0.0-icd.1",
+  "description": "Silicon Labs Arduino core 5.0.0 with XIAO MG24 Matter SIT ICD support",
+  "keywords": ["framework", "arduino"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SiliconLabsSoftware/arduino"
+  }
+}

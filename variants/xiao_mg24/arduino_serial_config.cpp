@@ -29,6 +29,10 @@
 #include "sl_iostream_eusart_xiao_mg24_1_config.h"
 extern "C" {
   #include "em_cmu.h"
+  // SLC 2024.12.1 exports these initializers but omits their declarations
+  // from sl_iostream_init_*_instances.h.
+  void sl_iostream_usart_init_xiao_mg24(void);
+  void sl_iostream_eusart_init_xiao_mg24_1(void);
 }
 
 sl_iostream_t* sl_serial_stream_handle = sl_iostream_instance_xiao_mg24_info.handle;

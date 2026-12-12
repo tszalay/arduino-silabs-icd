@@ -2,5 +2,12 @@
 package/gen
 package/gen_gsdk*
 package/install_host*
-package/generate_gsdk.cfg
+package/__pycache__/
+package/*.log
 installed.json
+monitor.log
+.deps/
+variants/xiao_mg24/matter_ftd/
+variants/xiao_mg24/matter_sit/
+variants/xiao_mg24/matter_lit/
+variants/xiao_mg24/*/prebuilt/

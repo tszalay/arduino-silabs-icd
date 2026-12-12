@@ -39,6 +39,7 @@ AdcClass::AdcClass() :
   current_adc_vref(3300),
   current_read_resolution(this->max_read_resolution_bits),
   current_adc_gain(iadcCfgAnalogGain1x),
+  current_adc_oversampling(iadcCfgOsrHighSpeed2x),
   user_onsampling_finished_callback(nullptr),
   adc_mutex(nullptr)
 {
@@ -66,6 +67,7 @@ void AdcClass::init_single(PinName pin)
   all_configs.configs[0].reference = this->current_adc_reference;
   all_configs.configs[0].vRef = this->current_adc_vref;
   all_configs.configs[0].analogGain = this->current_adc_gain;
+  all_configs.configs[0].osrHighSpeed = this->current_adc_oversampling;
 
   // Reset the ADC
   IADC_reset(IADC0);
@@ -138,7 +140,7 @@ void AdcClass::init_scan(PinName pin)
   // Set the voltage reference and gain
   all_configs.configs[0].reference = this->current_adc_reference;
   all_configs.configs[0].vRef = this->current_adc_vref;
-  all_configs.configs[0].osrHighSpeed = iadcCfgOsrHighSpeed2x;
+  all_configs.configs[0].osrHighSpeed = this->current_adc_oversampling;
   all_configs.configs[0].analogGain = this->current_adc_gain;
 
   /*
@@ -306,6 +308,21 @@ void AdcClass::set_reference(uint8_t reference)
       break;
   }
 
+  if (this->initialized_single) {
+    this->init_single(this->current_adc_pin);
+  } else if (this->initialized_scan) {
+    this->init_scan(this->current_adc_pin);
+  }
+  xSemaphoreGive(this->adc_mutex);
+}
+
+void AdcClass::set_oversampling(IADC_CfgOsrHighSpeed_t oversampling)
+{
+  if (oversampling < iadcCfgOsrHighSpeed2x || oversampling > iadcCfgOsrHighSpeed64x) {
+    return;
+  }
+  xSemaphoreTake(this->adc_mutex, portMAX_DELAY);
+  this->current_adc_oversampling = oversampling;
   if (this->initialized_single) {
     this->init_single(this->current_adc_pin);
   } else if (this->initialized_scan) {

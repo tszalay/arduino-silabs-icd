@@ -97,7 +97,8 @@ def generate_gsdk(current_platform_config):
 
     output_dir = "gen_gsdk_" + config_name + "/"
     slcp_file_name = os.path.basename(project_slcp_file)
-    variant_target_folder = variants_folder + arduino_variant_name + "/" + protocol_stack + "/"
+    variant_subdir = current_platform_config.get("variant_subdir", protocol_stack)
+    variant_target_folder = variants_folder + arduino_variant_name + "/" + variant_subdir + "/"
 
     print()
     print("-" * 50)
@@ -149,6 +150,71 @@ def generate_gsdk(current_platform_config):
     copy_slcp_file(slcp_folder, project_slcp_file, additional_files)
     generate_project_with_slc(slcp_folder, slcp_file_name, board_opn)
     patch_peripheral_inits()
+    if is_matter and arduino_variant_name == "xiao_mg24":
+        # No OpenThread CLI is enabled. The stock Arduino core advertises the
+        # ot_uart component but does not link a physical UART implementation.
+        # SDK 2024.12.1 includes one anyway; omit its object from the archive.
+        mak_file = find_type_of_file_in_dir(".project.mak", slc_output_dir)
+        project_makefile = slc_output_dir + mak_file
+        with open(project_makefile) as in_file:
+            contents = in_file.read()
+        unused_uart_object = ("OBJS += $(OUTPUT_DIR)/sdk/protocol/openthread/"
+                              "platform-abstraction/efr32/iostream_uart.o\n")
+        if unused_uart_object in contents:
+            with open(project_makefile, "w") as out_file:
+                out_file.write(contents.replace(unused_uart_object, "", 1))
+        # Forced Matter/dynamic GATT resolution can omit this generated header.
+        # Keep the header from the last successful XIAO MG24 GATT generation.
+        gatt_header = slc_output_dir + "autogen/gatt_db.h"
+        if not os.path.exists(gatt_header):
+            shutil.copy("slcp/xiao_mg24/gatt_db.h", gatt_header)
+        icd_mode = current_platform_config.get("icd_mode", "lit")
+        icd_config = slc_output_dir + "config/app/icd/server/ICDServerBuildConfig.h"
+        icd_timing = slc_output_dir + "config/sl_matter_icd_config.h"
+        if icd_mode == "lit" and os.path.exists(icd_config):
+            with open(icd_config) as in_file:
+                contents = in_file.read()
+            contents = contents.replace("#define CHIP_CONFIG_ENABLE_ICD_CIP 0",
+                                        "#define CHIP_CONFIG_ENABLE_ICD_CIP 1")
+            contents = contents.replace("#define CHIP_CONFIG_ENABLE_ICD_LIT 0",
+                                        "#define CHIP_CONFIG_ENABLE_ICD_LIT 1")
+            contents = contents.replace("#define CHIP_CONFIG_ENABLE_ICD_UAT 0",
+                                        "#define CHIP_CONFIG_ENABLE_ICD_UAT 1")
+            contents = contents.replace("#define ICD_ENFORCE_SIT_SLOW_POLL_LIMIT 1",
+                                        "#define ICD_ENFORCE_SIT_SLOW_POLL_LIMIT 0")
+            with open(icd_config, "w") as out_file:
+                out_file.write(contents)
+            if os.path.exists(icd_timing):
+                with open(icd_timing) as in_file:
+                    tcontents = in_file.read()
+                tcontents = tcontents.replace("#define SL_ACTIVE_MODE_THRESHOLD 500",
+                                              "#define SL_ACTIVE_MODE_THRESHOLD 5000")
+                tcontents = tcontents.replace("#define SL_TRANSPORT_IDLE_INTERVAL 15000",
+                                              "#define SL_TRANSPORT_IDLE_INTERVAL 60000")
+                with open(icd_timing, "w") as out_file:
+                    out_file.write(tcontents)
+        elif icd_mode == "sit" and os.path.exists(icd_config):
+            with open(icd_config) as in_file:
+                contents = in_file.read()
+            contents = contents.replace("#define CHIP_CONFIG_ENABLE_ICD_CIP 1",
+                                        "#define CHIP_CONFIG_ENABLE_ICD_CIP 0")
+            contents = contents.replace("#define CHIP_CONFIG_ENABLE_ICD_LIT 1",
+                                        "#define CHIP_CONFIG_ENABLE_ICD_LIT 0")
+            contents = contents.replace("#define CHIP_CONFIG_ENABLE_ICD_UAT 1",
+                                        "#define CHIP_CONFIG_ENABLE_ICD_UAT 0")
+            contents = contents.replace("#define ICD_ENFORCE_SIT_SLOW_POLL_LIMIT 0",
+                                        "#define ICD_ENFORCE_SIT_SLOW_POLL_LIMIT 1")
+            with open(icd_config, "w") as out_file:
+                out_file.write(contents)
+            if os.path.exists(icd_timing):
+                with open(icd_timing) as in_file:
+                    tcontents = in_file.read()
+                tcontents = tcontents.replace("#define SL_IDLE_MODE_DURATION_S 600",
+                                              "#define SL_IDLE_MODE_DURATION_S 300")
+                tcontents = tcontents.replace("#define SL_TRANSPORT_IDLE_INTERVAL 15000",
+                                              "#define SL_TRANSPORT_IDLE_INTERVAL 5000")
+                with open(icd_timing, "w") as out_file:
+                    out_file.write(tcontents)
     if prebuild:
         patch_makefiles()
     if is_matter:
@@ -161,6 +227,8 @@ def generate_gsdk(current_platform_config):
     if prebuild:
         copy_output_files_prebuild(output_dir, is_matter, is_ble_arduino, is_noradio, ai_capable, is_zigbee)
         copy_generated_sdk_to_variants(output_dir, variant_target_folder)
+        if not get_keep_gen_folder_parameter_from_arguments() and os.path.exists(output_dir):
+            shutil.rmtree(output_dir)
     else:
         copy_output_files(output_dir, is_matter)
 
@@ -187,6 +255,111 @@ def copy_slcp_file(gsdk_soc_empty_folder, project_slcp_file, additional_files):
             shutil.copy(file, gsdk_dir + gsdk_soc_empty_folder)
 
 
+def _host_ram_mb():
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1]) // 1024
+    except Exception:
+        pass
+    return 16384
+
+
+def _run_chunked_zap_generation(tools_dir):
+    import json
+    tpl_src = os.path.join(
+        gsdk_dir, "extension", "matter_extension", "src", "app", "zap-templates", "app-templates.json"
+    )
+    zcl_json = os.path.join(
+        gsdk_dir, "extension", "matter_extension", "src", "app", "zap-templates", "zcl", "zcl.json"
+    )
+    zap_file = os.path.join(slc_output_dir, "config", "common", "lighting-app.zap")
+    out_dir = os.path.join(slc_output_dir, "autogen", "zap-generated")
+    os.makedirs(out_dir, exist_ok=True)
+    zap_cli = os.path.join(tools_dir, "zap", "zap-cli")
+
+    with open(tpl_src, "r", encoding="utf-8") as f:
+        tpl_data = json.load(f)
+    all_templates = tpl_data["templates"]
+
+    heavy_single = {"attributes/Accessors.cpp", "cluster-objects.cpp"}
+    heavy_pair = {"app-common/zap-generated/cluster-objects.h", "app-common/zap-generated/attributes/Accessors.h"}
+    chunks = [
+        [t for t in all_templates if t["output"] == "attributes/Accessors.cpp"],
+        [t for t in all_templates if t["output"] == "cluster-objects.cpp"],
+        [t for t in all_templates if t["output"] in heavy_pair],
+        [t for t in all_templates if t["output"] not in heavy_single and t["output"] not in heavy_pair],
+    ]
+
+    tmp_tpl = os.path.join(os.path.dirname(tpl_src), ".tmp-zap-chunk.json")
+    try:
+        for idx, group in enumerate(chunks, 1):
+            if not group:
+                continue
+            print(f"Running chunked ZAP generation ({idx}/{len(chunks)}: {len(group)} templates)...")
+            chunk_data = dict(tpl_data)
+            chunk_data["templates"] = group
+            with open(tmp_tpl, "w", encoding="utf-8") as f:
+                json.dump(chunk_data, f, indent=2)
+            subprocess.run(
+                [
+                    zap_cli, "generate",
+                    "--noLoadingFailure", "--tempState", "--skipPostGeneration",
+                    "-z", zcl_json,
+                    "-g", tmp_tpl,
+                    "-i", zap_file,
+                    "-o", out_dir,
+                ],
+                check=True,
+                timeout=600,
+            )
+    finally:
+        if os.path.exists(tmp_tpl):
+            os.remove(tmp_tpl)
+
+    # Wire the generated ZAP headers & .cpp files into the SLC project makefile
+    mak_name = find_type_of_file_in_dir(".project.mak", slc_output_dir)
+    mak_path = os.path.join(slc_output_dir, mak_name)
+    with open(mak_path, "r", encoding="utf-8") as f:
+        mak_text = f.read()
+
+    if "-Iautogen/zap-generated" not in mak_text:
+        mak_text = mak_text.replace(
+            " -Iautogen \\\n",
+            " -Iautogen \\\n -Iautogen/zap-generated \\\n",
+            1,
+        )
+
+    zap_cpps = [
+        "autogen/zap-generated/IMClusterCommandHandler.cpp",
+        "autogen/zap-generated/app/callback-stub.cpp",
+        "autogen/zap-generated/app/cluster-init-callback.cpp",
+        "autogen/zap-generated/attributes/Accessors.cpp",
+        "autogen/zap-generated/cluster-objects.cpp",
+    ]
+    extra_rules = []
+    for rel_cpp in zap_cpps:
+        if not os.path.isfile(os.path.join(slc_output_dir, rel_cpp)):
+            raise RuntimeError(f"Expected ZAP-generated source missing: {rel_cpp}")
+        obj = f"$(OUTPUT_DIR)/project/{rel_cpp[:-4]}.o"
+        dep = f"$(OUTPUT_DIR)/project/{rel_cpp[:-4]}.d"
+        if obj in mak_text:
+            continue
+        extra_rules.append(
+            f"\n{obj}: {rel_cpp}\n"
+            f"\t@$(POSIX_TOOL_PATH)echo 'Building {rel_cpp}'\n"
+            f"\t@$(POSIX_TOOL_PATH)mkdir -p $(@D)\n"
+            f"\t$(ECHO)$(CXX) $(CXXFLAGS) -c -o $@ {rel_cpp}\n"
+            f"CXXDEPS += {dep}\n"
+            f"OBJS += {obj}\n"
+        )
+    if extra_rules:
+        mak_text += "\n" + "".join(extra_rules)
+    with open(mak_path, "w", encoding="utf-8") as f:
+        f.write(mak_text)
+
+
 def generate_project_with_slc(gsdk_soc_empty_folder, slcp_file_name, board_opn):
     """
     Generate the project with slc
@@ -198,11 +371,43 @@ def generate_project_with_slc(gsdk_soc_empty_folder, slcp_file_name, board_opn):
         shutil.rmtree(slc_output_dir)
 
     # Call slc to generate the project
-    slc_process = subprocess.Popen(
-        ["slc", "generate", "-o", "makefile", "-tlcn", "gcc", "-cp", "--generator-timeout", "600",
-         "-s", gsdk_dir, "-p", gsdk_dir+gsdk_soc_empty_folder+slcp_file_name, "-d", slc_output_dir, "--with", board_opn]
+    tools_dir = os.environ.get("SILABS_TOOLS_DIR")
+    if not tools_dir:
+        tools_dir = "/opt/silabs" if os.path.isdir("/opt/silabs") else "/data/.local/silabs"
+
+    chunked_zap = (
+        os.environ.get("SL_ZAP_CHUNKED", "").lower() in ("1", "true", "yes")
+        or ("matter" in slcp_file_name and _host_ram_mb() < 6144)
     )
-    slc_process.communicate(timeout=600)
+    slc_cmd = [
+        "slc", "generate", "--force", "-o", "makefile", "-tlcn", "gcc", "-cp", "--generator-timeout", "600",
+        f"--tool-path={tools_dir}/python", f"--tool-path={tools_dir}/java21",
+    ]
+    if not chunked_zap:
+        slc_cmd.append(f"--tool-path={tools_dir}/zap")
+    slc_cmd.extend([
+        "-s", gsdk_dir, "-p", gsdk_dir + gsdk_soc_empty_folder + slcp_file_name, "-d", slc_output_dir, "--with", board_opn
+    ])
+
+    env = os.environ.copy()
+    if chunked_zap:
+        # Prevent slc from discovering zap via STUDIO_ADAPTER_PACK_PATH during low-RAM pass
+        env["STUDIO_ADAPTER_PACK_PATH"] = f"{tools_dir}/python"
+
+    result = subprocess.run(slc_cmd, env=env, timeout=900)
+    # slc generate --force returns 16 when only known exclusivity warnings exist
+    # (matter_gatt vs bluetooth_feature_dynamic_gattdb). Verify key outputs exist.
+    if result.returncode not in (0, 16):
+        raise RuntimeError(f"slc generate failed with exit code {result.returncode}")
+    if not find_type_of_file_in_dir(".Makefile", slc_output_dir):
+        raise RuntimeError("slc generate did not produce a .Makefile")
+
+    if "matter" in slcp_file_name:
+        ep_cfg = os.path.join(slc_output_dir, "autogen", "zap-generated", "endpoint_config.h")
+        if not os.path.isfile(ep_cfg):
+            _run_chunked_zap_generation(tools_dir)
+        if not os.path.isfile(ep_cfg):
+            raise RuntimeError("ZAP generation did not produce autogen/zap-generated/endpoint_config.h")
     print("SLC generation finished")
 
 
@@ -410,10 +615,12 @@ def build_project():
     """
     print("Building the project...")
     makefile = find_type_of_file_in_dir(".Makefile", slc_output_dir)
-    build_process = subprocess.Popen(
-        ["make", "-f", makefile, "-j", "20"], cwd=slc_output_dir
+    # Arduino consumes gsdk.a; the SLC post-build adapter is not needed.
+    jobs = str(os.environ.get("MAKE_JOBS", os.cpu_count() or 4))
+    subprocess.run(
+        ["make", "-f", makefile, "-j", jobs, "POST_BUILD_EXE=/bin/true"],
+        cwd=slc_output_dir, check=True, timeout=3600
     )
-    build_process.communicate(timeout=360)
     print("Build finished")
 
 
@@ -821,6 +1028,12 @@ def read_config_file(config_file_path):
                 matter_extension_version = value
             if config == "aiml_extension_version":
                 aiml_extension_version = value
+        if os.environ.get("GSDK_DIR"):
+            gsdk_dir = os.environ["GSDK_DIR"].rstrip("/") + "/"
+        elif gsdk_dir and not os.path.isdir(gsdk_dir):
+            local_sdk = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".deps", "simplicity_sdk"))
+            if os.path.isdir(local_sdk):
+                gsdk_dir = local_sdk + "/"
         if gsdk_dir is None or slc_output_dir is None or gsdk_version is None or matter_extension_version is None:
             print(f"Incomplete or incorrect config file ({config_file_path}), exiting...")
             exit(-1)
@@ -1703,7 +1916,7 @@ xiao_mg24_noradio_platform_config = {
     "name": "xiao_mg24_noradio",
     "arduino_variant_name": "xiao_mg24",
     "board_opn": "brd4187c",
-    "ai_capable": True,
+    "ai_capable": False,
     "prebuild": False,
     "protocol_stack": 'noradio',
     "slcp_file": "slcp/xiao_mg24/xiao_mg24_noradio.slcp",
@@ -1719,7 +1932,7 @@ xiao_mg24_noradio_prebuilt_platform_config = {
     "name": "xiao_mg24_noradio_precomp",
     "arduino_variant_name": "xiao_mg24",
     "board_opn": "brd4187c",
-    "ai_capable": True,
+    "ai_capable": False,
     "prebuild": True,
     "protocol_stack": 'noradio',
     "slcp_file": "slcp/xiao_mg24/xiao_mg24_noradio.slcp",
@@ -1801,7 +2014,7 @@ xiao_mg24_matter_platform_config = {
     "name": "xiao_mg24_matter",
     "arduino_variant_name": "xiao_mg24",
     "board_opn": "brd4187c",
-    "ai_capable": True,
+    "ai_capable": False,
     "prebuild": False,
     "protocol_stack": 'matter',
     "slcp_file": "slcp/xiao_mg24/xiao_mg24_matter.slcp",
@@ -1821,10 +2034,12 @@ xiao_mg24_matter_prebuilt_platform_config = {
     "name": "xiao_mg24_matter_precomp",
     "arduino_variant_name": "xiao_mg24",
     "board_opn": "brd4187c",
-    "ai_capable": True,
+    "ai_capable": False,
     "prebuild": True,
     "protocol_stack": 'matter',
-    "slcp_file": "slcp/xiao_mg24/xiao_mg24_matter.slcp",
+    "variant_subdir": "matter",
+    "icd_mode": "lit",
+    "slcp_file": "slcp/xiao_mg24/xiao_mg24_matter_lit.slcp",
     "additional_files": ["slcp/xiao_mg24/sl_spidrv_eusart_xiao_mg24_config.h",
                          "slcp/xiao_mg24/sl_spidrv_eusart_xiao_mg24_1_config.h",
                          "slcp/xiao_mg24/sl_iostream_usart_xiao_mg24_config.h",
@@ -1832,7 +2047,73 @@ xiao_mg24_matter_prebuilt_platform_config = {
                          "slcp/xiao_mg24/sl_i2cspm_xiao_mg24_config.h",
                          "slcp/xiao_mg24/sl_i2cspm_xiao_mg24_1_config.h",
                          ["slcp/common/MatterBLE.h", "extension/matter_extension/third_party/matter_sdk/examples/lighting-app/silabs/include/"]],
-    "matter_zap_file": "slcp/common/arduino_matter.zap",
+    "matter_zap_file": "slcp/common/arduino_matter_lit.zap",
+    "matter_vendor_name": "Silicon Labs",
+    "matter_vendor_id": "0x1049"
+}
+
+xiao_mg24_matter_ftd_prebuilt_platform_config = {
+    "name": "xiao_mg24_matter_ftd_precomp",
+    "arduino_variant_name": "xiao_mg24",
+    "board_opn": "brd4187c",
+    "ai_capable": False,
+    "prebuild": True,
+    "protocol_stack": 'matter',
+    "variant_subdir": "matter_ftd",
+    "icd_mode": "none",
+    "slcp_file": "slcp/xiao_mg24/xiao_mg24_matter_ftd.slcp",
+    "additional_files": ["slcp/xiao_mg24/sl_spidrv_eusart_xiao_mg24_config.h",
+                         "slcp/xiao_mg24/sl_spidrv_eusart_xiao_mg24_1_config.h",
+                         "slcp/xiao_mg24/sl_iostream_usart_xiao_mg24_config.h",
+                         "slcp/xiao_mg24/sl_iostream_eusart_xiao_mg24_1_config.h",
+                         "slcp/xiao_mg24/sl_i2cspm_xiao_mg24_config.h",
+                         "slcp/xiao_mg24/sl_i2cspm_xiao_mg24_1_config.h",
+                         ["slcp/common/MatterBLE.h", "extension/matter_extension/third_party/matter_sdk/examples/lighting-app/silabs/include/"]],
+    "matter_zap_file": "slcp/common/arduino_matter_ftd.zap",
+    "matter_vendor_name": "Silicon Labs",
+    "matter_vendor_id": "0x1049"
+}
+
+xiao_mg24_matter_sit_prebuilt_platform_config = {
+    "name": "xiao_mg24_matter_sit_precomp",
+    "arduino_variant_name": "xiao_mg24",
+    "board_opn": "brd4187c",
+    "ai_capable": False,
+    "prebuild": True,
+    "protocol_stack": 'matter',
+    "variant_subdir": "matter_sit",
+    "icd_mode": "sit",
+    "slcp_file": "slcp/xiao_mg24/xiao_mg24_matter_sit.slcp",
+    "additional_files": ["slcp/xiao_mg24/sl_spidrv_eusart_xiao_mg24_config.h",
+                         "slcp/xiao_mg24/sl_spidrv_eusart_xiao_mg24_1_config.h",
+                         "slcp/xiao_mg24/sl_iostream_usart_xiao_mg24_config.h",
+                         "slcp/xiao_mg24/sl_iostream_eusart_xiao_mg24_1_config.h",
+                         "slcp/xiao_mg24/sl_i2cspm_xiao_mg24_config.h",
+                         "slcp/xiao_mg24/sl_i2cspm_xiao_mg24_1_config.h",
+                         ["slcp/common/MatterBLE.h", "extension/matter_extension/third_party/matter_sdk/examples/lighting-app/silabs/include/"]],
+    "matter_zap_file": "slcp/common/arduino_matter_sit.zap",
+    "matter_vendor_name": "Silicon Labs",
+    "matter_vendor_id": "0x1049"
+}
+
+xiao_mg24_matter_lit_prebuilt_platform_config = {
+    "name": "xiao_mg24_matter_lit_precomp",
+    "arduino_variant_name": "xiao_mg24",
+    "board_opn": "brd4187c",
+    "ai_capable": False,
+    "prebuild": True,
+    "protocol_stack": 'matter',
+    "variant_subdir": "matter_lit",
+    "icd_mode": "lit",
+    "slcp_file": "slcp/xiao_mg24/xiao_mg24_matter_lit.slcp",
+    "additional_files": ["slcp/xiao_mg24/sl_spidrv_eusart_xiao_mg24_config.h",
+                         "slcp/xiao_mg24/sl_spidrv_eusart_xiao_mg24_1_config.h",
+                         "slcp/xiao_mg24/sl_iostream_usart_xiao_mg24_config.h",
+                         "slcp/xiao_mg24/sl_iostream_eusart_xiao_mg24_1_config.h",
+                         "slcp/xiao_mg24/sl_i2cspm_xiao_mg24_config.h",
+                         "slcp/xiao_mg24/sl_i2cspm_xiao_mg24_1_config.h",
+                         ["slcp/common/MatterBLE.h", "extension/matter_extension/third_party/matter_sdk/examples/lighting-app/silabs/include/"]],
+    "matter_zap_file": "slcp/common/arduino_matter_lit.zap",
     "matter_vendor_name": "Silicon Labs",
     "matter_vendor_id": "0x1049"
 }
@@ -1946,6 +2227,9 @@ platform_configurations = [all_platform_config,
                            xiao_mg24_ble_silabs_prebuilt_platform_config,
                            xiao_mg24_matter_platform_config,
                            xiao_mg24_matter_prebuilt_platform_config,
+                           xiao_mg24_matter_ftd_prebuilt_platform_config,
+                           xiao_mg24_matter_sit_prebuilt_platform_config,
+                           xiao_mg24_matter_lit_prebuilt_platform_config,
                            xiao_mg24_zigbee_platform_config,
                            xiao_mg24_zigbee_prebuilt_platform_config]
 

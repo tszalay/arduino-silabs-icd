@@ -81,6 +81,9 @@ public:
    ******************************************************************************/
   void set_reference(uint8_t reference);
 
+  // Select hardware oversampling; retained across ADC reinitialization.
+  void set_oversampling(IADC_CfgOsrHighSpeed_t oversampling);
+
   /***************************************************************************//**
    * Sets the ADC read resolution
    *
@@ -159,6 +162,7 @@ private:
   uint32_t current_adc_vref;
   uint8_t current_read_resolution;
   IADC_CfgAnalogGain_t current_adc_gain;
+  IADC_CfgOsrHighSpeed_t current_adc_oversampling;
 
   LDMA_Descriptor_t ldma_descriptor;
   unsigned int dma_channel;

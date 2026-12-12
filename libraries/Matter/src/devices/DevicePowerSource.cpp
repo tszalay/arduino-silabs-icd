@@ -35,8 +35,9 @@ DevicePowerSource::DevicePowerSource(const char* device_name) :
   Device(device_name),
   status(PowerSource::PowerSourceStatusEnum::kActive),
   order(0u),
-  bat_voltage(0u),
-  bat_percent_remaining(0u),
+  // These attributes are nullable: unknown until the application samples.
+  bat_voltage(UINT32_MAX),
+  bat_percent_remaining(UINT8_MAX),
   bat_time_remaining(0u),
   bat_charge_level(PowerSource::BatChargeLevelEnum::kOk),
   bat_replacement_needed(false),

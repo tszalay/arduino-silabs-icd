@@ -15,10 +15,6 @@ filter:
   - name: "Project Difficulty"
     value: ["Beginner"]
 
-sdk_extension:
-  - id: aiml
-    version: 2.0.0
-
 component:
   - id: sl_system
   - id: device_init
@@ -59,13 +55,6 @@ component:
   - id: emlib_rmu
   - id: emlib_wdog
   - id: memory_manager_cpp
-  # AI/ML components
-  - id: tensorflow_lite_micro
-    from: aiml
-  - id: tensorflow_debug_log_none
-    from: aiml
-  - id: tensorflow_lite_micro_accelerated_kernels
-    from: aiml
 
 source:
   - path: main.c
@@ -108,10 +97,6 @@ config_file:
       instance: xiao_mg24_1
       file_id: i2cspm_config
 
-define:
-  - name: TF_LITE_STATIC_MEMORY
-    value: "1"
-
 configuration:
   - name: SL_PSA_KEY_USER_SLOT_COUNT
     value: "0"
@@ -119,8 +104,5 @@ configuration:
       - psa_crypto
   - name: SL_SPIDRV_XIAO_MG24_CS_CONTROL
     value: "spidrvCsControlApplication"
-  - name: SL_TFLITE_MICRO_ARENA_SIZE
-    value: "8192"
-
 tag:
   - hardware:rf:band:2400

@@ -45,9 +45,10 @@ uint16_t DeviceHumiditySensor::GetMeasuredValue()
 
 void DeviceHumiditySensor::SetMeasuredValue(uint16_t measurement)
 {
-  if (measurement < this->min_value) {
+  // The reserved Matter null value must bypass the valid-reading limits.
+  if (measurement != UINT16_MAX && measurement < this->min_value) {
     measurement = this->min_value;
-  } else if (measurement > this->max_value) {
+  } else if (measurement != UINT16_MAX && measurement > this->max_value) {
     measurement = this->max_value;
   }
 

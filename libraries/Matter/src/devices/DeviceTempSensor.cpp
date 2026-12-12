@@ -45,9 +45,10 @@ int16_t DeviceTempSensor::GetMeasuredValue()
 
 void DeviceTempSensor::SetMeasuredValue(int16_t measurement)
 {
-  if (measurement < this->min_value) {
+  // The reserved Matter null value must bypass the valid-reading limits.
+  if (measurement != INT16_MIN && measurement < this->min_value) {
     measurement = this->min_value;
-  } else if (measurement > this->max_value) {
+  } else if (measurement != INT16_MIN && measurement > this->max_value) {
     measurement = this->max_value;
   }
 

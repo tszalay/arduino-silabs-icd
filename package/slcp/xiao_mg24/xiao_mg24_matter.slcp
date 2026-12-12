@@ -8,14 +8,12 @@ package: Matter
 sdk_extension:
   - id: matter
     version: "2.5.1"
-  - id: aiml
-    version: 2.0.0
 
 component:
   - id: device_init
   - id: sl_system
   - id: clock_manager
-  - id: ot_stack_ftd
+  - id: ot_stack_mtd
   - id: fem_util
   - id: simple_led
     instance: [led0]
@@ -30,6 +28,12 @@ component:
   - id: matter_ble
     from: matter
   - id: matter_thread
+    from: matter
+  - id: matter_icd_core
+    from: matter
+  - id: matter_icd_management
+    from: matter
+  - id: matter_icd_checkin_sender
     from: matter
   - id: rail_util_pti
   - id: matter_ota_support
@@ -151,13 +155,6 @@ component:
   - id: emlib_wdog
   - id: memory_manager_cpp
   - id: bluetooth_feature_dynamic_gattdb
-  # AI/ML components
-  - id: tensorflow_lite_micro
-    from: aiml
-  - id: tensorflow_debug_log_none
-    from: aiml
-  - id: tensorflow_lite_micro_accelerated_kernels
-    from: aiml
 
 requires:
 # On Series 2 LCD and external flash run over USART, VCOM runs over EUSART

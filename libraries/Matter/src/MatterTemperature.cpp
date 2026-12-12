@@ -35,7 +35,7 @@ const EmberAfDeviceType gTempSensorDeviceTypes[] = { { DEVICE_TYPE_TEMP_SENSOR, 
 
 // Temperature sensor cluster attributes
 DECLARE_DYNAMIC_ATTRIBUTE_LIST_BEGIN(tempSensorAttrs)
-DECLARE_DYNAMIC_ATTRIBUTE(TemperatureMeasurement::Attributes::MeasuredValue::Id, INT16S, 2, 0),        /* Measured Value */
+DECLARE_DYNAMIC_ATTRIBUTE(TemperatureMeasurement::Attributes::MeasuredValue::Id, INT16S, 2, ATTRIBUTE_MASK_NULLABLE), /* Measured Value */
 DECLARE_DYNAMIC_ATTRIBUTE(TemperatureMeasurement::Attributes::MinMeasuredValue::Id, INT16S, 2, 0),     /* Min Measured Value */
 DECLARE_DYNAMIC_ATTRIBUTE(TemperatureMeasurement::Attributes::MaxMeasuredValue::Id, INT16S, 2, 0),     /* Max Measured Value */
 DECLARE_DYNAMIC_ATTRIBUTE(TemperatureMeasurement::Attributes::FeatureMap::Id, BITMAP32, 4, 0),         /* FeatureMap */
@@ -80,7 +80,7 @@ bool MatterTemperature::begin()
   }
 
   // Create new device
-  DeviceTempSensor* sensor = new (std::nothrow)DeviceTempSensor("Temperature sensor", -4000, 10000, 0);
+  DeviceTempSensor* sensor = new (std::nothrow)DeviceTempSensor("Temperature sensor", -4000, 10000, INT16_MIN);
   if (sensor == nullptr) {
     return false;
   }
