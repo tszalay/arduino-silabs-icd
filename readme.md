@@ -39,15 +39,16 @@ Prebuilt stack configurations under `package/slcp/xiao_mg24/` and `package/slcp/
 ## How to Use
 
 ### Normal App Development (No Core Rebuild Needed)
-Pair this checkout as a sibling directory next to your application workspace (e.g. `xiao-mg24-matter`):
+Pair this checkout as a sibling directory next to your application repository (e.g. `MitsubinoRepo/mg24`):
 
 ```text
 Arduino/
 ├── arduino-silabs-icd/   # this repo (with built variants/xiao_mg24/{matter_ftd,matter_sit,matter_lit,noradio})
-└── xiao-mg24-matter/     # PlatformIO platform, xiao_mg24_base library, and apps
+└── MitsubinoRepo/
+    └── mg24/             # PlatformIO platform, xiao_mg24_base library, and apps
 ```
 
-Once the stacks in `variants/xiao_mg24/` are built (and optionally pre-archived with `xiao-mg24-matter/tools/prebuild_libs.py all` for fast ~1.5 min ARM64 / ~15 s desktop app builds), you should rarely need to touch this repo again.
+Once the stacks in `variants/xiao_mg24/` are built (and optionally pre-archived with `MitsubinoRepo/mg24/tools/prebuild_libs.py all` for fast ~1.5 min ARM64 / ~15 s desktop app builds), you should rarely need to touch this repo again.
 
 ---
 
@@ -82,7 +83,7 @@ From the root of this repository:
 Each run populates `variants/xiao_mg24/<stack>/` with `gsdk.a`, headers, `linkerfile.ld`, and resolved radio archives (`librail_*`, `libble_*`, `libsl_openthread_*`, etc.). Afterward, refresh the pre-archived Arduino/Matter libraries from your app workspace:
 
 ```bash
-python3 ../xiao-mg24-matter/tools/prebuild_libs.py all
+python3 ../MitsubinoRepo/mg24/tools/prebuild_libs.py all
 ```
 
 ---
